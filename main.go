@@ -1,11 +1,11 @@
-// Command structpack-fa reports structs that would become smaller if their
+// Command structpack reports structs that would become smaller if their
 // fields were reordered. It is built on the fieldalignment analyzer.
 //
 // It only prints suggestions to stderr and never modifies source files.
 //
 // Usage:
 //
-//	structpack-fa [-test=false] [packages]
+//	structpack [-test=false] [packages]
 //
 // Packages are standard Go package patterns such as "." or "./...".
 // The default is ".".
@@ -43,7 +43,7 @@ const sizeMessage = "but the optimal size is"
 func main() {
 	tests := flag.Bool("test", true, "also check test files")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: structpack-fa [-test=false] [packages]")
+		fmt.Fprintln(os.Stderr, "usage: structpack [-test=false] [packages]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -61,11 +61,11 @@ func run(dir string, tests bool, w io.Writer, patterns ...string) int {
 	cfg := &packages.Config{Mode: packages.LoadSyntax, Dir: dir, Tests: tests}
 	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
-		fmt.Fprintln(w, "structpack-fa:", err)
+		fmt.Fprintln(w, "structpack:", err)
 		return 2
 	}
 	if len(pkgs) == 0 {
-		fmt.Fprintln(w, "structpack-fa: no packages match", strings.Join(patterns, " "))
+		fmt.Fprintln(w, "structpack: no packages match", strings.Join(patterns, " "))
 		return 2
 	}
 
@@ -75,7 +75,7 @@ func run(dir string, tests bool, w io.Writer, patterns ...string) int {
 		failed = true
 		if !errSeen[msg] {
 			errSeen[msg] = true
-			fmt.Fprintln(w, "structpack-fa:", msg)
+			fmt.Fprintln(w, "structpack:", msg)
 		}
 	}
 	for _, pkg := range pkgs {
@@ -86,7 +86,7 @@ func run(dir string, tests bool, w io.Writer, patterns ...string) int {
 
 	graph, err := checker.Analyze([]*analysis.Analyzer{fieldalignment.Analyzer}, pkgs, nil)
 	if err != nil {
-		fmt.Fprintln(w, "structpack-fa:", err)
+		fmt.Fprintln(w, "structpack:", err)
 		return 2
 	}
 
@@ -124,6 +124,11 @@ func run(dir string, tests bool, w io.Writer, patterns ...string) int {
 			if rel, err := filepath.Rel(wd, pos.Filename); err == nil && filepath.IsLocal(rel) {
 				pos.Filename = "." + string(filepath.Separator) + rel
 			}
+			head, err := declHead(pkg.Fset, file, node)
+			if err != nil {
+				report(err.Error())
+				continue
+			}
 			var current bytes.Buffer
 			if err := format.Node(&current, pkg.Fset, node); err != nil {
 				report(err.Error())
@@ -131,7 +136,7 @@ func run(dir string, tests bool, w io.Writer, patterns ...string) int {
 			}
 			suggested := d.SuggestedFixes[0].TextEdits[0].NewText
 			fmt.Fprintf(w, "%s: %s\n  current:\n%s  suggested:\n%s\n",
-				pos, d.Message, indent(current.String()), indent(string(suggested)))
+				pos, d.Message, indent(head+current.String()), indent(head+string(suggested)))
 		}
 	}
 
@@ -157,6 +162,40 @@ func findStruct(files []*ast.File, pos token.Pos) (file *ast.File, node *ast.Str
 			break
 		}
 	}
+	return
+}
+
+// declHead returns what precedes node in its type declaration, such as
+// "type Foo " or "type List[T any] ". It returns "" if the struct type is not
+// declared directly by a type declaration.
+func declHead(fset *token.FileSet, file *ast.File, node *ast.StructType) (head string, err error) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		spec, ok := n.(*ast.TypeSpec)
+		if !ok || spec.Type != node {
+			return err == nil
+		}
+		head = "type " + spec.Name.Name
+		if spec.TypeParams != nil {
+			var params []string
+			for _, p := range spec.TypeParams.List {
+				names := make([]string, len(p.Names))
+				for i, name := range p.Names {
+					names[i] = name.Name
+				}
+				var constraint bytes.Buffer
+				if err = format.Node(&constraint, fset, p.Type); err != nil {
+					return false
+				}
+				params = append(params, strings.Join(names, ", ")+" "+constraint.String())
+			}
+			head += "[" + strings.Join(params, ", ") + "]"
+		}
+		if spec.Assign.IsValid() { // alias declaration
+			head += " ="
+		}
+		head += " "
+		return false
+	})
 	return
 }
 

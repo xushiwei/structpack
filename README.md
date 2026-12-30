@@ -25,14 +25,14 @@ Exit status: 0 if nothing was found, 1 if some struct can be smaller, 2 on error
 
     ./foo.go:3:10: Foo has size 32 but the optimal size is 24 leading to a waste of 8 bytes (25%)
       current:
-        struct {
+        type Foo struct {
         	a int
         	b bool
         	c int
         	d uint8
         }
       suggested:
-        struct {
+        type Foo struct {
         	a int
         	c int
         	b bool

@@ -42,9 +42,28 @@ func TestReport(t *testing.T) {
 	if code != 1 || strings.Count(out, "Foo has size 32 "+sizeMessage+" 24") != 1 {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
-	want := "suggested:\n    struct {\n    \ta int\n    \tc int\n    \tb bool\n    \td uint8\n    }"
+	want := "suggested:\n    type Foo struct {\n    \ta int\n    \tc int\n    \tb bool\n    \td uint8\n    }"
 	if !strings.Contains(out, want) {
 		t.Fatalf("unexpected suggestion:\n%s", out)
+	}
+	if !strings.Contains(out, "current:\n    type Foo struct {") {
+		t.Fatalf("current struct has no name:\n%s", out)
+	}
+}
+
+func TestDeclHead(t *testing.T) {
+	const fields = "struct {\n\ta bool\n\tb int\n\tc bool\n}\n"
+	for _, test := range []struct{ decl, want string }{
+		{"type List[K comparable, V any] ", "type List[K comparable, V any] struct {"},
+		{"type Alias = ", "type Alias = struct {"},
+		{"var v ", "struct {"},
+	} {
+		_, out := check(t, map[string]string{"a.go": "package p\n\n" + test.decl + fields}, ".")
+		for _, label := range []string{"current:", "suggested:"} {
+			if !strings.Contains(out, label+"\n    "+test.want) {
+				t.Errorf("%q: want %q after %s\n%s", test.decl, test.want, label, out)
+			}
+		}
 	}
 }
 
